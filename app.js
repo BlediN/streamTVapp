@@ -413,7 +413,10 @@ function createCard(card, index) {
         card.append(urlBar);
     }
 
-    function unload() { viewport.innerHTML = ''; }
+    function unload() {
+        window.tvHls?.destroy(viewport);
+        viewport.innerHTML = '';
+    }
 
     function load(url) {
         const value = url.trim();
@@ -425,6 +428,12 @@ function createCard(card, index) {
             unload();
             return;
         }
+        unload();
+        if (window.tvHls?.isHlsUrl(value)) {
+            window.tvHls.mount(viewport, value);
+            requestAnimationFrame(() => updateScale(card));
+            return;
+        }
         const safe = toEmbed(value);
         const iframe = document.createElement('iframe');
         iframe.src = safe;
@@ -433,7 +442,6 @@ function createCard(card, index) {
         iframe.loading = 'lazy';
         iframe.setAttribute('allowfullscreen', '');
         iframe.setAttribute('allow', 'autoplay;fullscreen;encrypted-media');
-        viewport.innerHTML = '';
         viewport.append(iframe);
         requestAnimationFrame(() => updateScale(card));
     }

@@ -301,9 +301,17 @@ body {
     contain-intrinsic-size: 720px;
 }
 
-.tv iframe {
+.tv iframe,
+.tv video {
     border: none;
     display: block;
+}
+
+.tv video {
+    width: 1280px;
+    height: 720px;
+    background: #000;
+    object-fit: contain;
 }
 
 .scaled-wrapper {

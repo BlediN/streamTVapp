@@ -64,6 +64,84 @@
 
     <script src="default-urls.js"></script>
     <script src="firebase-config.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+    <script>
+        (() => {
+            const instances = new WeakMap();
+
+            function isHlsUrl(url) {
+                try {
+                    const parsed = new URL(url, window.location.href);
+                    return /\.m3u8(?:$|[?#])/i.test(parsed.pathname + parsed.search);
+                } catch {
+                    return /\.m3u8(?:$|[?#])/i.test(url);
+                }
+            }
+
+            function destroy(viewport) {
+                const instance = instances.get(viewport);
+                if (instance) {
+                    instance.destroy();
+                    instances.delete(viewport);
+                }
+            }
+
+            function mount(viewport, url) {
+                destroy(viewport);
+                viewport.replaceChildren();
+
+                const mountIframeFallback = () => {
+                    const currentHls = instances.get(viewport);
+                    if (currentHls) {
+                        currentHls.destroy();
+                        instances.delete(viewport);
+                    }
+                    viewport.replaceChildren();
+
+                    const iframe = document.createElement('iframe');
+                    iframe.src = url;
+                    iframe.width = 1280;
+                    iframe.height = 720;
+                    iframe.loading = 'eager';
+                    iframe.setAttribute('allowfullscreen', '');
+                    iframe.setAttribute('allow', 'autoplay;fullscreen;encrypted-media');
+                    viewport.append(iframe);
+                };
+
+                const video = document.createElement('video');
+                video.controls = true;
+                video.autoplay = true;
+                video.muted = true;
+                video.playsInline = true;
+                video.width = 1280;
+                video.height = 720;
+                viewport.append(video);
+
+                if (window.Hls && window.Hls.isSupported()) {
+                    const hls = new window.Hls();
+                    instances.set(viewport, hls);
+                    hls.loadSource(url);
+                    hls.attachMedia(video);
+                    hls.on(window.Hls.Events.ERROR, (_event, data) => {
+                        if (!data.fatal) return;
+                        console.error('HLS playback error; falling back to iframe:', data);
+                        mountIframeFallback();
+                    });
+                } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                    video.src = url;
+                    video.addEventListener('error', mountIframeFallback, { once: true });
+                } else {
+                    console.error('HLS playback is not supported by this browser; falling back to iframe.');
+                    mountIframeFallback();
+                    return;
+                }
+
+                video.play().catch(() => {});
+            }
+
+            window.tvHls = { isHlsUrl, mount, destroy };
+        })();
+    </script>
     <script type="module" src="app.js"></script>
 </body>
 
