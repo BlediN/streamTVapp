@@ -22,7 +22,8 @@
             <select id="preset-select">
                 <option value="0">Preset 1 - Default</option>
                 <option value="1">Preset 2</option>
-                <option value="2">Preset 3</option>
+                <option value="2">IPTV Channels</option>
+                <option value="3">Preset Mobile</option>
             </select>
         </div>
         <section class="news-ticker" aria-label="Live news">
@@ -49,6 +50,61 @@
     </div>
 
     <div class="grid"></div>
+
+    <main id="iptv-browser" class="iptv-browser" hidden>
+        <aside class="iptv-catalog" aria-label="IPTV channel catalog">
+            <div class="iptv-catalog-toolbar">
+                <input id="iptv-search" type="search" placeholder="Search channels" aria-label="Search channels">
+                <select id="iptv-category" aria-label="Filter by category">
+                    <option value="">All categories</option>
+                </select>
+                <div class="iptv-view-tabs" role="tablist" aria-label="Channel view">
+                    <button type="button" data-view="all" class="active" role="tab">All</button>
+                    <button type="button" data-view="saved" role="tab">My Channels</button>
+                    <button type="button" data-view="favorites" role="tab">Favorites</button>
+                    <button type="button" data-view="recent" role="tab">Recent</button>
+                </div>
+            </div>
+            <div id="iptv-status" class="iptv-status" role="status">Loading IPTV catalog…</div>
+            <div id="iptv-channel-list" class="iptv-channel-list"></div>
+        </aside>
+
+        <section class="iptv-player-section" aria-label="IPTV player">
+            <div id="iptv-player" class="iptv-player"></div>
+            <div class="iptv-player-details">
+                <div class="iptv-channel-summary">
+                    <h2 id="iptv-selected-name">Select a channel</h2>
+                    <p id="iptv-selected-meta"></p>
+                </div>
+                <div class="iptv-direct-link" id="iptv-direct-link-row" hidden>
+                    <span>Direct link:</span>
+                    <input id="iptv-direct-link" type="text" readonly aria-label="Selected channel direct link">
+                    <button id="iptv-copy-link" type="button">Copy</button>
+                    <a id="iptv-open-link" target="_blank" rel="noopener noreferrer">Open Link</a>
+                </div>
+                <div class="iptv-player-actions">
+                    <label for="iptv-player-mode">Player</label>
+                    <select id="iptv-player-mode" aria-label="Player mode">
+                        <option value="auto">Auto</option>
+                        <option value="hls">HLS.js</option>
+                        <option value="native">Native video</option>
+                        <option value="iframe">Iframe</option>
+                    </select>
+                    <button id="iptv-favorite" type="button" disabled>Favorite</button>
+                    <label for="iptv-wall-slot">Wall slot</label>
+                    <select id="iptv-wall-slot">
+                        <option value="1">1</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4">4</option>
+                        <option value="5">5</option>
+                        <option value="6">6</option>
+                    </select>
+                    <button id="iptv-open-wall" type="button" disabled>Open in wall</button>
+                </div>
+            </div>
+        </section>
+    </main>
 
     <aside id="news-panel" class="news-panel" aria-label="Live news posts" hidden>
         <div class="news-panel-header">

@@ -99,6 +99,7 @@ const PRESET_STORAGE_PREFIX = 'tv-preset-';
 const ACTIVE_PRESET_STORAGE_KEY = 'tv-active-preset';
 const EMPTY_PRESET_VALUE = '__empty__';
 const DEFAULTS_MIGRATION_KEY = 'tv-preset-3-defaults-migration';
+const IFRAME_DEFAULT_URL = 'https://stream.syritv.al/live/syritv/playlist.m3u8';
 const REMOVED_PRESET_URLS = new Set([
     'https://www.youtube.com/watch?v=gCNeDWCI0vo',
     'https://www.youtube.com/watch?v=h3MuIUNCCzI',
@@ -126,11 +127,19 @@ if (localStorage.getItem(DEFAULTS_MIGRATION_KEY) !== 'v1') {
 }
 
 const storedPresetIndex = Number(localStorage.getItem(ACTIVE_PRESET_STORAGE_KEY));
-let activePresetIndex = Number.isInteger(storedPresetIndex) &&
-    storedPresetIndex >= 0 &&
-    storedPresetIndex < window.DEFAULT_PRESETS.length
-    ? storedPresetIndex
-    : 0;
+const isMobileDevice = window.matchMedia('(max-width: 760px)').matches ||
+    window.matchMedia('(pointer: coarse)').matches;
+const defaultMobilePresetIndex = 3;
+let activePresetIndex = isMobileDevice
+    ? defaultMobilePresetIndex
+    : (Number.isInteger(storedPresetIndex) &&
+        storedPresetIndex >= 0 &&
+        storedPresetIndex < window.DEFAULT_PRESETS.length
+        ? storedPresetIndex
+        : 0);
+if (isMobileDevice) {
+    localStorage.setItem(ACTIVE_PRESET_STORAGE_KEY, String(defaultMobilePresetIndex));
+}
 const channelCount = Math.max(6, ...window.DEFAULT_PRESETS.map(preset => preset.length));
 
 function getPresetUrl(presetIndex, channelIndex) {
@@ -227,6 +236,8 @@ function createCard(card, index) {
     input.setAttribute('aria-autocomplete', 'list');
     input.setAttribute('aria-controls', `url-options-${index}`);
     input.setAttribute('aria-expanded', 'false');
+    input.readOnly = true;
+    input.setAttribute('aria-haspopup', 'listbox');
 
     let selectedUrl = '';
     let selectedChannel = '';
@@ -370,13 +381,29 @@ function createCard(card, index) {
         urlOptionsOpen = true;
         renderUrlOptions(value);
     });
-    input.addEventListener('focus', () => {
-        urlOptionsOpen = true;
-        renderUrlOptions();
-    });
-    input.addEventListener('click', () => {
-        urlOptionsOpen = true;
-        renderUrlOptions();
+    let lastSelectorTap = 0;
+    input.addEventListener('pointerup', event => {
+        event.preventDefault();
+        const now = Date.now();
+        const isDoubleTap = now - lastSelectorTap < 350;
+        lastSelectorTap = now;
+
+        if (isDoubleTap) {
+            input.readOnly = false;
+            input.focus();
+            input.select();
+            urlOptionsOpen = true;
+            renderUrlOptions(input.value);
+            return;
+        }
+
+        input.readOnly = true;
+        if (urlOptionsOpen) {
+            closeUrlOptions();
+        } else {
+            urlOptionsOpen = true;
+            renderUrlOptions();
+        }
     });
     input.addEventListener('blur', () => {
         setTimeout(() => {
@@ -409,7 +436,7 @@ function createCard(card, index) {
     wrapper.append(viewport);
 
     card.append(wrapper);
-    if (mode === 'desktop') {
+    if (mode === 'desktop' || window.matchMedia('(max-width: 760px)').matches) {
         card.append(urlBar);
     }
 
@@ -429,6 +456,18 @@ function createCard(card, index) {
             return;
         }
         unload();
+        if (value === IFRAME_DEFAULT_URL) {
+            const iframe = document.createElement('iframe');
+            iframe.src = value;
+            iframe.width = BASE_W;
+            iframe.height = BASE_H;
+            iframe.loading = 'lazy';
+            iframe.setAttribute('allowfullscreen', '');
+            iframe.setAttribute('allow', 'autoplay;fullscreen;encrypted-media');
+            viewport.append(iframe);
+            requestAnimationFrame(() => updateScale(card));
+            return;
+        }
         if (window.tvHls?.isHlsUrl(value)) {
             window.tvHls.mount(viewport, value);
             requestAnimationFrame(() => updateScale(card));
@@ -762,6 +801,340 @@ function setNewsPanelOpen(isOpen) {
     newsPanelToggle.textContent = isOpen ? 'Hide posts' : 'Show posts';
 }
 
+const iptvBrowser = document.querySelector('#iptv-browser');
+const iptvSearch = document.querySelector('#iptv-search');
+const iptvCategory = document.querySelector('#iptv-category');
+const iptvStatus = document.querySelector('#iptv-status');
+const iptvChannelList = document.querySelector('#iptv-channel-list');
+const iptvPlayer = document.querySelector('#iptv-player');
+const iptvSelectedName = document.querySelector('#iptv-selected-name');
+const iptvSelectedMeta = document.querySelector('#iptv-selected-meta');
+const iptvFavorite = document.querySelector('#iptv-favorite');
+const iptvWallSlot = document.querySelector('#iptv-wall-slot');
+const iptvOpenWall = document.querySelector('#iptv-open-wall');
+const iptvDirectLinkRow = document.querySelector('#iptv-direct-link-row');
+const iptvDirectLink = document.querySelector('#iptv-direct-link');
+const iptvCopyLink = document.querySelector('#iptv-copy-link');
+const iptvOpenLink = document.querySelector('#iptv-open-link');
+const iptvPlayerMode = document.querySelector('#iptv-player-mode');
+
+const IPTV_CATALOG_URL = 'https://iptv-org.github.io/iptv/index.m3u';
+const IPTV_CACHE_KEY = 'tv-iptv-catalog-v1';
+const IPTV_CACHE_MAX_AGE = 6 * 60 * 60 * 1000;
+const IPTV_FAVORITES_KEY = 'tv-iptv-favorites';
+const IPTV_RECENT_KEY = 'tv-iptv-recent';
+const IPTV_PLAYER_MODES_KEY = 'tv-iptv-player-modes';
+let iptvEntries = [];
+let iptvSelected = null;
+let iptvView = 'all';
+let iptvRenderedCount = 0;
+let iptvLoadPromise = null;
+
+function getSavedIptvEntries() {
+    const savedUrls = new Set();
+    linkRows.forEach(link => {
+        if (link.link) savedUrls.add(link.link);
+    });
+    window.DEFAULT_LINKS.forEach(link => {
+        if (link.link) savedUrls.add(link.link);
+    });
+
+    return [...savedUrls].map(url => {
+        const link = linkRows.find(item => item.link === url) ||
+            window.DEFAULT_LINKS.find(item => item.link === url);
+        return {
+            name: link?.channel || url,
+            id: '',
+            logo: '',
+            group: link?.category === 'Default' ? 'Defaults' : (link?.category || 'Saved channels'),
+            url,
+            source: 'saved'
+        };
+    });
+}
+
+function readStringArray(key) {
+    try {
+        const value = JSON.parse(localStorage.getItem(key) || '[]');
+        return Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
+    } catch {
+        return [];
+    }
+}
+
+function readIptvCatalogCache() {
+    try {
+        const cached = JSON.parse(localStorage.getItem(IPTV_CACHE_KEY) || 'null');
+        if (cached && Array.isArray(cached.entries) &&
+            Date.now() - cached.updatedAt < IPTV_CACHE_MAX_AGE) {
+            return cached.entries;
+        }
+    } catch {
+        // Ignore invalid cache data.
+    }
+    return null;
+}
+
+function getAttribute(line, name) {
+    const match = line.match(new RegExp(`${name}="([^"]*)"`, 'i'));
+    return match?.[1]?.trim() || '';
+}
+
+function parseIptvCatalog(text) {
+    const entries = [];
+    let current = null;
+
+    text.split(/\r?\n/).forEach(rawLine => {
+        const line = rawLine.trim();
+        if (line.startsWith('#EXTINF')) {
+            const nameIndex = line.lastIndexOf(',');
+            current = {
+                name: nameIndex >= 0 ? line.slice(nameIndex + 1).trim() : 'Unknown channel',
+                id: getAttribute(line, 'tvg-id'),
+                logo: getAttribute(line, 'tvg-logo'),
+                group: getAttribute(line, 'group-title') || 'Uncategorized'
+            };
+        } else if (line && current && !line.startsWith('#')) {
+            try {
+                if (/^https?:\/\//i.test(line)) {
+                    entries.push({ ...current, url: new URL(line).href });
+                }
+            } catch {
+                // Ignore malformed URLs.
+            }
+            current = null;
+        }
+    });
+
+    return entries;
+}
+
+async function ensureIptvLoaded() {
+    if (iptvEntries.length) return iptvEntries;
+    if (iptvLoadPromise) return iptvLoadPromise;
+
+    iptvLoadPromise = (async () => {
+        iptvStatus.textContent = 'Loading IPTV catalog…';
+        const cached = readIptvCatalogCache();
+        if (cached?.length) {
+            iptvEntries = cached;
+        } else {
+            const response = await fetch(IPTV_CATALOG_URL, { cache: 'no-cache' });
+            if (!response.ok) throw new Error(`Catalog request failed (${response.status}).`);
+            iptvEntries = parseIptvCatalog(await response.text());
+            try {
+                localStorage.setItem(IPTV_CACHE_KEY, JSON.stringify({
+                    updatedAt: Date.now(),
+                    entries: iptvEntries
+                }));
+            } catch {
+                // Continue without a persistent cache if storage is unavailable/full.
+            }
+        }
+        populateIptvCategories();
+        iptvStatus.textContent = `${iptvEntries.length.toLocaleString()} channels`;
+        renderIptvChannels();
+        return iptvEntries;
+    })();
+
+    try {
+        return await iptvLoadPromise;
+    } catch (error) {
+        console.error('Could not load IPTV catalog.', error);
+        iptvStatus.textContent = `Could not load the catalog: ${error.message}`;
+        iptvLoadPromise = null;
+        return [];
+    }
+}
+
+function populateIptvCategories() {
+    const selected = iptvCategory.value;
+    const categoryEntries = iptvView === 'saved' ? getSavedIptvEntries() : iptvEntries;
+    const categories = [...new Set(categoryEntries.map(entry => entry.group))]
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b));
+    iptvCategory.replaceChildren(new Option('All categories', ''));
+    categories.forEach(category => iptvCategory.append(new Option(category, category)));
+    iptvCategory.value = categories.includes(selected) ? selected : '';
+}
+
+function getFilteredIptvEntries() {
+    const query = iptvSearch.value.trim().toLocaleLowerCase();
+    const category = iptvCategory.value;
+    const favorites = new Set(readStringArray(IPTV_FAVORITES_KEY));
+    const recent = readStringArray(IPTV_RECENT_KEY);
+
+    const entries = iptvView === 'saved'
+        ? getSavedIptvEntries()
+        : iptvEntries;
+
+    return entries.filter(entry => {
+        if (category && entry.group !== category) return false;
+        if (iptvView === 'favorites' && !favorites.has(entry.url)) return false;
+        if (iptvView === 'recent' && !recent.includes(entry.url)) return false;
+        return !query ||
+            entry.name.toLocaleLowerCase().includes(query) ||
+            entry.group.toLocaleLowerCase().includes(query);
+    }).sort((a, b) => {
+        if (iptvView === 'recent') {
+            return recent.indexOf(a.url) - recent.indexOf(b.url);
+        }
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    });
+}
+
+function appendIptvChannel(entry) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'iptv-channel';
+    button.classList.toggle('selected', iptvSelected?.url === entry.url);
+
+    const marker = document.createElement('span');
+    marker.className = 'iptv-channel-marker';
+    marker.textContent = entry.name.slice(0, 1).toLocaleUpperCase();
+    const text = document.createElement('span');
+    const name = document.createElement('span');
+    name.className = 'iptv-channel-name';
+    name.textContent = entry.name;
+    const meta = document.createElement('span');
+    meta.className = 'iptv-channel-meta';
+    meta.textContent = entry.group;
+    text.append(name, meta);
+    button.append(marker, text);
+    button.addEventListener('click', () => selectIptvChannel(entry));
+    iptvChannelList.append(button);
+}
+
+function renderIptvChannels() {
+    iptvRenderedCount = 0;
+    iptvChannelList.replaceChildren();
+    const entries = getFilteredIptvEntries();
+    const pageSize = 100;
+
+    function appendPage() {
+        entries.slice(iptvRenderedCount, iptvRenderedCount + pageSize).forEach(appendIptvChannel);
+        iptvRenderedCount = Math.min(entries.length, iptvRenderedCount + pageSize);
+        iptvChannelList.querySelector('.iptv-load-more')?.remove();
+        if (iptvRenderedCount < entries.length) {
+            const loadMore = document.createElement('button');
+            loadMore.type = 'button';
+            loadMore.className = 'iptv-load-more';
+            loadMore.textContent = `Load more (${entries.length - iptvRenderedCount})`;
+            loadMore.addEventListener('click', appendPage);
+            iptvChannelList.append(loadMore);
+        }
+    }
+
+    if (!entries.length) {
+        iptvStatus.textContent = 'No matching channels.';
+    } else {
+        iptvStatus.textContent = `${entries.length.toLocaleString()} matching channels`;
+        appendPage();
+    }
+}
+
+function updateIptvFavoriteButton() {
+    const favorites = readStringArray(IPTV_FAVORITES_KEY);
+    iptvFavorite.textContent = iptvSelected && favorites.includes(iptvSelected.url)
+        ? 'Remove favorite'
+        : 'Favorite';
+}
+
+function readIptvPlayerModes() {
+    try {
+        const modes = JSON.parse(localStorage.getItem(IPTV_PLAYER_MODES_KEY) || '{}');
+        return modes && typeof modes === 'object' ? modes : {};
+    } catch {
+        return {};
+    }
+}
+
+function mountIptvSelected(mode = iptvPlayerMode.value) {
+    if (!iptvSelected) return;
+    window.tvHls?.destroy(iptvPlayer);
+    iptvPlayer.replaceChildren();
+
+    const isHls = window.tvHls?.isHlsUrl(iptvSelected.url);
+    const savedChannelMode = iptvView === 'saved' || iptvSelected.source === 'saved';
+    const effectiveMode = mode === 'auto'
+        ? (savedChannelMode
+            ? (iptvSelected.url === IFRAME_DEFAULT_URL ? 'iframe' : (isHls ? 'hls' : 'iframe'))
+            : (isHls ? 'hls' : 'iframe'))
+        : mode;
+
+    if (savedChannelMode && iptvSelected.url === IFRAME_DEFAULT_URL &&
+        (mode === 'auto' || effectiveMode === 'iframe')) {
+        iptvPlayerStatus('Trying iframe playback…');
+        const iframe = document.createElement('iframe');
+        iframe.src = iptvSelected.url;
+        iframe.loading = 'eager';
+        iframe.setAttribute('allowfullscreen', '');
+        iframe.setAttribute('allow', 'autoplay;fullscreen;encrypted-media');
+        iptvPlayer.append(iframe);
+        return;
+    }
+
+    if (effectiveMode === 'hls' && (isHls || savedChannelMode)) {
+        iptvPlayerStatus('Trying HLS.js…');
+        window.tvHls.mount(iptvPlayer, iptvSelected.url);
+        return;
+    }
+
+    if (effectiveMode === 'native') {
+        iptvPlayerStatus('Trying browser-native video playback…');
+        const video = document.createElement('video');
+        video.controls = true;
+        video.autoplay = true;
+        video.muted = true;
+        video.playsInline = true;
+        video.src = iptvSelected.url;
+        video.addEventListener('error', () => {
+            iptvPlayerStatus('Native video playback failed or is unsupported by this browser.');
+        }, { once: true });
+        iptvPlayer.append(video);
+        video.play().catch(() => {});
+        return;
+    }
+
+    iptvPlayerStatus(effectiveMode === 'iframe'
+        ? 'Trying iframe playback…'
+        : 'HLS.js was requested, but this URL is not identified as HLS; trying iframe…');
+    const iframe = document.createElement('iframe');
+    iframe.src = savedChannelMode ? toEmbed(iptvSelected.url) : iptvSelected.url;
+    iframe.loading = 'eager';
+    iframe.setAttribute('allowfullscreen', '');
+    iframe.setAttribute('allow', 'autoplay;fullscreen;encrypted-media');
+    iptvPlayer.append(iframe);
+}
+
+function selectIptvChannel(entry) {
+    iptvSelected = entry;
+    iptvSelectedName.textContent = entry.name;
+    iptvSelectedMeta.textContent = entry.group;
+    iptvDirectLinkRow.hidden = false;
+    iptvDirectLink.value = entry.url;
+    iptvOpenLink.href = entry.url;
+    iptvCopyLink.textContent = 'Copy';
+    iptvPlayerMode.value = readIptvPlayerModes()[entry.url] || 'auto';
+    iptvFavorite.disabled = false;
+    iptvOpenWall.disabled = false;
+    updateIptvFavoriteButton();
+
+    const recent = readStringArray(IPTV_RECENT_KEY).filter(url => url !== entry.url);
+    recent.unshift(entry.url);
+    localStorage.setItem(IPTV_RECENT_KEY, JSON.stringify(recent.slice(0, 30)));
+
+    mountIptvSelected(iptvPlayerMode.value);
+    iptvChannelList.querySelectorAll('.iptv-channel').forEach(button => {
+        button.classList.toggle('selected',
+            button.querySelector('.iptv-channel-name')?.textContent === entry.name);
+    });
+}
+
+function iptvPlayerStatus(message) {
+    iptvSelectedMeta.textContent = `${iptvSelected?.group || ''}${iptvSelected?.group ? ' · ' : ''}${message}`;
+}
+
 newsPanelToggle.addEventListener('click', () => {
     setNewsPanelOpen(newsPanel.hidden);
 });
@@ -771,14 +1144,107 @@ newsPanelClose.addEventListener('click', () => {
 });
 
 function updateGridLayout() {
-    const visibleChannelCount = Math.max(6, window.DEFAULT_PRESETS[activePresetIndex].length);
+    const iptvMode = activePresetIndex === 2;
+    iptvBrowser.hidden = !iptvMode;
+    grid.hidden = iptvMode;
+    iptvBrowser.style.display = iptvMode ? 'grid' : 'none';
+    grid.style.display = iptvMode ? 'none' : '';
+    const presetLength = window.DEFAULT_PRESETS[activePresetIndex].length;
+    const visibleChannelCount = activePresetIndex === 3
+        ? presetLength
+        : Math.max(6, presetLength);
     grid.dataset.channelCount = String(visibleChannelCount);
+    if (activePresetIndex === 3) {
+        const preset = window.DEFAULT_PRESETS[3];
+        controllers.forEach((controller, index) => {
+            if (preset[index]) {
+                controller.inputUrl = preset[index].link;
+            }
+        });
+    }
     controllers.forEach((controller, index) => {
-        controller.card.hidden = index >= visibleChannelCount;
+        controller.card.hidden = iptvMode || index >= visibleChannelCount;
     });
+    if (iptvMode) void ensureIptvLoaded();
 }
 
 updateGridLayout();
+
+iptvSearch.addEventListener('input', renderIptvChannels);
+iptvCategory.addEventListener('change', renderIptvChannels);
+document.querySelectorAll('.iptv-view-tabs button').forEach(button => {
+    button.addEventListener('click', () => {
+        iptvView = button.dataset.view;
+        document.querySelectorAll('.iptv-view-tabs button').forEach(tab => {
+            tab.classList.toggle('active', tab === button);
+        });
+        if (iptvView === 'saved') {
+            populateIptvCategories();
+        } else {
+            iptvCategory.value = '';
+            populateIptvCategories();
+        }
+        renderIptvChannels();
+    });
+});
+
+iptvFavorite.addEventListener('click', () => {
+    if (!iptvSelected) return;
+    const favorites = readStringArray(IPTV_FAVORITES_KEY).filter(url => url !== iptvSelected.url);
+    if (!readStringArray(IPTV_FAVORITES_KEY).includes(iptvSelected.url)) {
+        favorites.unshift(iptvSelected.url);
+    }
+    localStorage.setItem(IPTV_FAVORITES_KEY, JSON.stringify(favorites));
+    updateIptvFavoriteButton();
+    if (iptvView === 'favorites') renderIptvChannels();
+});
+
+iptvPlayerMode.addEventListener('change', () => {
+    if (!iptvSelected) return;
+    const modes = readIptvPlayerModes();
+    if (iptvPlayerMode.value === 'auto') {
+        delete modes[iptvSelected.url];
+    } else {
+        modes[iptvSelected.url] = iptvPlayerMode.value;
+    }
+    localStorage.setItem(IPTV_PLAYER_MODES_KEY, JSON.stringify(modes));
+    mountIptvSelected(iptvPlayerMode.value);
+});
+
+iptvCopyLink.addEventListener('click', async () => {
+    if (!iptvSelected) return;
+    try {
+        await navigator.clipboard.writeText(iptvSelected.url);
+        iptvCopyLink.textContent = 'Copied';
+    } catch {
+        iptvDirectLink.focus();
+        iptvDirectLink.select();
+        document.execCommand('copy');
+        iptvCopyLink.textContent = 'Copied';
+    }
+});
+
+iptvOpenWall.addEventListener('click', () => {
+    if (!iptvSelected) return;
+    const slotIndex = Number(iptvWallSlot.value) - 1;
+    activePresetIndex = 0;
+    presetSelect.value = '0';
+    localStorage.setItem(ACTIVE_PRESET_STORAGE_KEY, '0');
+    localStorage.setItem(
+        `${PRESET_STORAGE_PREFIX}0-${slotIndex}`,
+        iptvSelected.url
+    );
+    updateGridLayout();
+    controllers.forEach((controller, index) => {
+        controller.inputUrl = index === slotIndex
+            ? iptvSelected.url
+            : getPresetUrl(0, index);
+        controller.closeUrlOptions();
+        controller.unload();
+    });
+    refreshUrlLibrary();
+    loadSequentially();
+});
 
 const gridResizeObserver = new ResizeObserver(entries => {
     entries.forEach(({ target }) => updateScale(target));
@@ -800,6 +1266,7 @@ let loadTimers = [];
 function loadSequentially() {
     loadTimers.forEach(clearTimeout);
     loadTimers = [];
+    if (activePresetIndex === 2) return;
     controllers.forEach((c, i) => {
         const url = c.currentUrl;
         if (!url) {
@@ -812,10 +1279,11 @@ function loadSequentially() {
 
 presetSelect.addEventListener('change', () => {
     const nextPresetIndex = Number(presetSelect.value);
-    if (!Number.isInteger(nextPresetIndex) ||
-        nextPresetIndex < 0 ||
-        nextPresetIndex >= window.DEFAULT_PRESETS.length) {
+    if (!Number.isInteger(nextPresetIndex) || nextPresetIndex < 0) {
         return;
+    }
+    while (window.DEFAULT_PRESETS.length <= nextPresetIndex) {
+        window.DEFAULT_PRESETS.push([]);
     }
 
     saveCurrentPreset();
@@ -829,10 +1297,12 @@ presetSelect.addEventListener('change', () => {
         controller.unload();
     });
     refreshUrlLibrary();
+    if (nextPresetIndex === 2) void ensureIptvLoaded();
     loadSequentially();
 });
 
 // ----- Start -----
+if (activePresetIndex === 2) void ensureIptvLoaded();
 if (document.readyState === 'complete') {
     loadSequentially();
 } else {
