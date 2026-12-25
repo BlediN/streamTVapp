@@ -378,23 +378,49 @@ body {
 
 .iptv-channel {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr);
-    gap: 9px;
+    grid-template-columns: minmax(0, 1fr) 36px;
     width: 100%;
     align-items: center;
     box-sizing: border-box;
     border: 0;
     border-bottom: 1px solid #252c33;
-    padding: 8px 12px;
+    padding: 0;
+    background: transparent;
+    color: #fff;
+}
+
+.iptv-channel:hover,
+.iptv-channel.selected {
+    background: #263542;
+}
+
+.iptv-channel-select {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 9px;
+    align-items: center;
+    width: 100%;
+    box-sizing: border-box;
+    border: 0;
+    padding: 8px 4px 8px 12px;
     background: transparent;
     color: #fff;
     text-align: left;
     cursor: pointer;
 }
 
-.iptv-channel:hover,
-.iptv-channel.selected {
-    background: #263542;
+.iptv-channel-favorite {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    background: transparent;
+    color: #fff;
+    font-size: 22px;
+    cursor: pointer;
+}
+
+.iptv-channel-favorite.active {
+    color: #ffd166;
 }
 
 .iptv-channel-marker {
@@ -999,7 +1025,7 @@ body {
     .iptv-player-section {
         grid-area: player;
         padding: 8px;
-        grid-template-rows: minmax(0, 1fr) 44px;
+        grid-template-rows: minmax(0, 1fr) 52px;
         overflow: hidden;
     }
 
@@ -1022,12 +1048,13 @@ body {
     .iptv-player-details {
         grid-row: 2;
         display: grid;
-        grid-template-columns: minmax(70px, 1fr) 92px auto;
+        grid-template-columns: minmax(50px, 1fr) 92px auto 34px;
         grid-template-rows: 44px;
         align-items: center;
         gap: 5px;
-        height: 44px;
+        height: 52px;
         padding-top: 8px;
+        box-sizing: border-box;
         position: relative;
         z-index: 1;
         background: #0d0d0d;
@@ -1040,11 +1067,24 @@ body {
         min-width: 0;
     }
 
+    .iptv-player-details h2 {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.05;
+    }
+
+    .iptv-player-details p {
+        margin: 1px 0 0;
+        font-size: 9px;
+        line-height: 1.05;
+    }
+
     .iptv-player-actions {
         display: flex;
         grid-column: 2;
         grid-row: 1;
         margin-left: 0;
+        justify-self: end;
     }
 
     .iptv-player-actions > :not(#iptv-player-mode),
@@ -1060,10 +1100,11 @@ body {
 
     .iptv-direct-link {
         display: block;
-        grid-column: 3;
+        grid-column: 3 / 5;
         grid-row: 1;
         width: auto;
         flex: 0 0 auto;
+        justify-self: end;
     }
 
     .iptv-direct-link > span,

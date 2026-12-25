@@ -984,8 +984,7 @@ function getFilteredIptvEntries() {
 }
 
 function appendIptvChannel(entry) {
-    const button = document.createElement('button');
-    button.type = 'button';
+    const button = document.createElement('div');
     button.className = 'iptv-channel';
     button.classList.toggle('selected', iptvSelected?.url === entry.url);
 
@@ -1000,8 +999,38 @@ function appendIptvChannel(entry) {
     meta.className = 'iptv-channel-meta';
     meta.textContent = entry.group;
     text.append(name, meta);
-    button.append(marker, text);
-    button.addEventListener('click', () => selectIptvChannel(entry));
+
+    const star = document.createElement('button');
+    star.type = 'button';
+    star.className = 'iptv-channel-favorite';
+    const favorites = new Set(readStringArray(IPTV_FAVORITES_KEY));
+    const isFavorite = favorites.has(entry.url);
+    star.textContent = isFavorite ? '★' : '☆';
+    star.setAttribute('aria-label', isFavorite ? `Remove ${entry.name} from favorites` : `Add ${entry.name} to favorites`);
+    star.classList.toggle('active', isFavorite);
+
+    const selectButton = document.createElement('button');
+    selectButton.type = 'button';
+    selectButton.className = 'iptv-channel-select';
+    selectButton.append(marker, text);
+    selectButton.addEventListener('click', () => selectIptvChannel(entry));
+
+    star.addEventListener('click', event => {
+        event.stopPropagation();
+        const favorites = readStringArray(IPTV_FAVORITES_KEY);
+        const nextFavorites = favorites.includes(entry.url)
+            ? favorites.filter(url => url !== entry.url)
+            : [entry.url, ...favorites];
+        localStorage.setItem(IPTV_FAVORITES_KEY, JSON.stringify(nextFavorites));
+        const nowFavorite = nextFavorites.includes(entry.url);
+        star.textContent = nowFavorite ? '★' : '☆';
+        star.classList.toggle('active', nowFavorite);
+        star.setAttribute('aria-label', nowFavorite ? `Remove ${entry.name} from favorites` : `Add ${entry.name} to favorites`);
+        if (iptvView === 'favorites') renderIptvChannels();
+        if (iptvSelected?.url === entry.url) updateIptvFavoriteButton();
+    });
+
+    button.append(selectButton, star);
     iptvChannelList.append(button);
 }
 
@@ -1035,7 +1064,8 @@ function renderIptvChannels() {
 
 function updateIptvFavoriteButton() {
     const favorites = readStringArray(IPTV_FAVORITES_KEY);
-    iptvFavorite.textContent = iptvSelected && favorites.includes(iptvSelected.url)
+    const isFavorite = iptvSelected && favorites.includes(iptvSelected.url);
+    iptvFavorite.textContent = isFavorite
         ? 'Remove favorite'
         : 'Favorite';
 }
