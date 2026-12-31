@@ -1,6 +1,6 @@
 window.DEFAULT_LINKS = [
     { channel: 'News24', link: 'https://balkanweb.com/tvplayer-2/?v=5' },
-    { channel: 'Top Media', link: 'https://www.twitch.tv/topmedia_topnews' },
+    { channel: 'Top Media', link: 'https://www.twitch.tv/topnewsal' },
     { channel: 'A2 News', link: 'https://a2news.com/live.php' },
     { channel: 'Syri TV', link: 'https://stream.syritv.al/live/syritv/playlist.m3u8' },
     { channel: 'NBC News', link: 'https://d1bl6tskrpq9ze.cloudfront.net/hls/master.m3u8?ads.xumo_channelId=99984003' },
