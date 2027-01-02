@@ -2,11 +2,12 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/fireba
 import {
     addDoc,
     collection,
-    deleteDoc,
     doc,
     getDoc,
     getDocs,
-    getFirestore
+    getFirestore,
+    serverTimestamp,
+    updateDoc
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 
@@ -55,6 +56,7 @@ if (firebaseConfig?.apiKey &&
         const linksByUrl = new Map(linkRows.map(link => [link.link, link]));
         snapshot.forEach(linkDocument => {
             const data = linkDocument.data();
+            if (data.status === 'archived') return;
             if (typeof data.channel !== 'string' ||
                 typeof data.link !== 'string' ||
                 !['default', 'manual'].includes(data.status)) {
@@ -272,11 +274,32 @@ function createCard(card, index) {
     addButton.setAttribute('aria-label', 'Add link to shared list');
     addButton.title = 'Add this URL to the shared Firestore list';
 
+    const editButton = document.createElement('button');
+    editButton.className = 'url-list-button';
+    editButton.textContent = 'e';
+    editButton.setAttribute('aria-label', 'Edit link in shared list');
+    editButton.title = 'Edit this shared Firestore link';
+    editButton.disabled = !getLinkByUrl(getCurrentUrl());
+
+    const copyButton = document.createElement('button');
+    copyButton.className = 'url-list-button';
+    copyButton.textContent = 'c';
+    copyButton.setAttribute('aria-label', 'Copy URL link');
+    copyButton.title = 'Copy this URL link';
+    copyButton.disabled = !getCurrentUrl();
+
+    const iptvButton = document.createElement('button');
+    iptvButton.className = 'url-list-button';
+    iptvButton.textContent = '>';
+    iptvButton.setAttribute('aria-label', 'Open URL in IPTV Channels My Channels');
+    iptvButton.title = 'Open this URL in IPTV Channels My Channels';
+    iptvButton.disabled = !getCurrentUrl();
+
     const deleteButton = document.createElement('button');
     deleteButton.className = 'url-list-button';
     deleteButton.textContent = 'x';
-    deleteButton.setAttribute('aria-label', 'Delete link from shared list');
-    deleteButton.title = 'Remove this manual URL from the shared Firestore list and presets';
+    deleteButton.setAttribute('aria-label', 'Archive link in shared list');
+    deleteButton.title = 'Delete this URL';
     deleteButton.disabled = !getLinkByUrl(getCurrentUrl());
 
     const loadButton = document.createElement('button');
@@ -329,6 +352,9 @@ function createCard(card, index) {
             option.addEventListener('pointerdown', event => event.preventDefault());
             option.addEventListener('click', () => {
                 setInputUrl(item.link);
+                editButton.disabled = false;
+                copyButton.disabled = false;
+                iptvButton.disabled = false;
                 deleteButton.disabled = false;
                 urlOptionsOpen = false;
                 urlOptions.hidden = true;
@@ -373,11 +399,13 @@ function createCard(card, index) {
         if (selectedLink) {
             selectedUrl = value;
             selectedChannel = selectedLink.channel;
-        } else {
-            selectedUrl = '';
+        } else if (!selectedUrl) {
             selectedChannel = '';
         }
-        deleteButton.disabled = !selectedLink;
+        editButton.disabled = !getLinkByUrl(selectedUrl);
+        copyButton.disabled = !getCurrentUrl();
+        iptvButton.disabled = !getCurrentUrl();
+        deleteButton.disabled = !getLinkByUrl(selectedUrl);
         urlOptionsOpen = true;
         renderUrlOptions(value);
     });
@@ -425,7 +453,7 @@ function createCard(card, index) {
         }
     });
 
-    actions.append(addButton, deleteButton, loadButton);
+    actions.append(addButton, editButton, copyButton, iptvButton, deleteButton, loadButton);
     urlBar.insertBefore(input, urlOptions);
     urlBar.append(actions);
 
@@ -491,12 +519,18 @@ function createCard(card, index) {
     });
 
     addButton.onclick = () => { void addUrlToLibrary(controller); };
+    editButton.onclick = () => { void editUrlInLibrary(controller); };
+    copyButton.onclick = () => { void copyUrlLink(controller, copyButton); };
+    iptvButton.onclick = () => openUrlInIptv(controller);
     deleteButton.onclick = () => { void deleteUrlFromLibrary(controller); };
 
     const controller = {
         card,
         input,
         addButton,
+        editButton,
+        copyButton,
+        iptvButton,
         deleteButton,
         renderUrlOptions,
         closeUrlOptions,
@@ -514,15 +548,79 @@ function createCard(card, index) {
 
 function refreshUrlLibrary() {
     controllers.forEach(controller => {
-        controller.deleteButton.disabled = !getLinkByUrl(controller.currentUrl);
+        controller.editButton.disabled = !getLinkByUrl(controller.selectedUrl);
+        controller.copyButton.disabled = !controller.currentUrl;
+        controller.iptvButton.disabled = !controller.currentUrl;
+        controller.deleteButton.disabled = !getLinkByUrl(
+            controller.selectedUrl || controller.currentUrl
+        );
         controller.renderUrlOptions(controller.input.value.trim());
     });
+}
+
+function openUrlInIptv(controller) {
+    const url = controller.currentUrl;
+    if (!url) return;
+
+    if (activePresetIndex !== 2) {
+        presetSelect.value = '2';
+        presetSelect.dispatchEvent(new Event('change'));
+    }
+
+    const savedTab = document.querySelector('.iptv-view-tabs button[data-view="saved"]');
+    if (iptvView !== 'saved') savedTab?.click();
+    else {
+        iptvView = 'saved';
+        document.querySelectorAll('.iptv-view-tabs button').forEach(tab => {
+            tab.classList.toggle('active', tab === savedTab);
+        });
+        populateIptvCategories();
+        renderIptvChannels();
+    }
+
+    const link = getLinkByUrl(url);
+    const savedEntry = getSavedIptvEntries().find(entry => entry.url === url);
+    const entry = savedEntry || {
+        name: link?.channel || controller.selectedChannel || url,
+        logo: '',
+        group: link?.category || 'Saved channel',
+        url,
+        source: 'saved'
+    };
+    selectIptvChannel(entry);
+}
+
+async function copyUrlLink(controller, button) {
+    const url = controller.currentUrl;
+    if (!url) return;
+    try {
+        await navigator.clipboard.writeText(url);
+    } catch {
+        const textarea = document.createElement('textarea');
+        textarea.value = url;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.append(textarea);
+        textarea.select();
+        const copied = document.execCommand('copy');
+        textarea.remove();
+        if (!copied) {
+            window.alert('Could not copy the URL link.');
+            return;
+        }
+    }
+    button.textContent = '✓';
+    button.title = 'URL copied';
+    window.setTimeout(() => {
+        button.textContent = 'c';
+        button.title = 'Copy this URL link';
+    }, 1200);
 }
 
 let adminPasswordDialog;
 let resolveAdminAccess;
 
-function promptForAdminAccess({ channelName = null } = {}) {
+function promptForAdminAccess({ channelName = null, link = null, categoryName = null } = {}) {
     if (adminPasswordDialog?.open) return Promise.resolve(null);
 
     if (!adminPasswordDialog) {
@@ -540,6 +638,10 @@ function promptForAdminAccess({ channelName = null } = {}) {
             }
             if (categorySelect.required && !categorySelect.value) {
                 categorySelect.focus();
+                return;
+            }
+            if (linkInput.required && !linkInput.value.trim()) {
+                linkInput.focus();
                 return;
             }
             if (!passwordInput.value.trim()) {
@@ -570,6 +672,17 @@ function promptForAdminAccess({ channelName = null } = {}) {
         const categorySelect = document.createElement('select');
         categorySelect.id = 'admin-channel-category-select';
 
+        const linkLabel = document.createElement('label');
+        linkLabel.htmlFor = 'admin-channel-link-input';
+        linkLabel.textContent = 'Link:';
+
+        const linkInput = document.createElement('input');
+        linkInput.id = 'admin-channel-link-input';
+        linkInput.type = 'url';
+        linkInput.autocomplete = 'off';
+        linkInput.maxLength = 2048;
+        linkInput.placeholder = 'https://example.com';
+
         const passwordLabel = document.createElement('label');
         passwordLabel.htmlFor = 'admin-password-input';
 
@@ -597,6 +710,8 @@ function promptForAdminAccess({ channelName = null } = {}) {
             channelInput,
             categoryLabel,
             categorySelect,
+            linkLabel,
+            linkInput,
             passwordLabel,
             passwordInput,
             buttons
@@ -607,16 +722,20 @@ function promptForAdminAccess({ channelName = null } = {}) {
             const password = passwordInput.value;
             const enteredChannelName = channelInput.value.trim();
             const enteredCategoryName = categorySelect.value;
+            const enteredLink = linkInput.value.trim();
             passwordInput.value = '';
             channelInput.value = '';
+            linkInput.value = '';
             resolveAdminAccess?.(
                 adminPasswordDialog.returnValue === 'submit' && password.trim() &&
                     (!channelInput.required ||
                         (enteredChannelName && enteredCategoryName))
+                    && (!linkInput.required || enteredLink)
                     ? {
                         password,
                         channelName: enteredChannelName,
-                        categoryName: enteredCategoryName
+                        categoryName: enteredCategoryName,
+                        link: enteredLink
                     }
                     : null
             );
@@ -628,14 +747,19 @@ function promptForAdminAccess({ channelName = null } = {}) {
         const channelInput = adminPasswordDialog.querySelector('#admin-channel-name-input');
         const categoryLabel = adminPasswordDialog.querySelector('label[for="admin-channel-category-select"]');
         const categorySelect = adminPasswordDialog.querySelector('#admin-channel-category-select');
+        const linkLabel = adminPasswordDialog.querySelector('label[for="admin-channel-link-input"]');
+        const linkInput = adminPasswordDialog.querySelector('#admin-channel-link-input');
         const passwordInput = adminPasswordDialog.querySelector('#admin-password-input');
         const title = adminPasswordDialog.querySelector('#admin-dialog-title');
         const channelLabel = adminPasswordDialog.querySelector('label[for="admin-channel-name-input"]');
         const passwordLabel = adminPasswordDialog.querySelector('label[for="admin-password-input"]');
         const submitButton = adminPasswordDialog.querySelector('button[type="submit"]');
         const includeChannelName = channelName !== null;
+        const includeLink = link !== null;
 
-        title.textContent = includeChannelName ? 'Add channel link' : 'Admin password';
+        title.textContent = includeLink
+            ? 'Edit channel link'
+            : includeChannelName ? 'Add channel link' : 'Admin password';
         channelLabel.hidden = !includeChannelName;
         channelInput.hidden = !includeChannelName;
         channelInput.required = includeChannelName;
@@ -643,6 +767,10 @@ function promptForAdminAccess({ channelName = null } = {}) {
         categoryLabel.hidden = !includeChannelName;
         categorySelect.hidden = !includeChannelName;
         categorySelect.required = includeChannelName;
+        linkLabel.hidden = !includeLink;
+        linkInput.hidden = !includeLink;
+        linkInput.required = includeLink;
+        linkInput.value = includeLink ? link : '';
         categorySelect.replaceChildren();
         const noCategoryOption = document.createElement('option');
         noCategoryOption.value = '';
@@ -650,20 +778,31 @@ function promptForAdminAccess({ channelName = null } = {}) {
         noCategoryOption.disabled = true;
         noCategoryOption.selected = true;
         categorySelect.append(noCategoryOption);
+        if (includeLink) {
+            const noCategoryOption = document.createElement('option');
+            noCategoryOption.value = NO_CATEGORY;
+            noCategoryOption.textContent = NO_CATEGORY;
+            categorySelect.append(noCategoryOption);
+        }
         [...CHANNEL_CATEGORIES].sort(compareText).forEach(category => {
             const option = document.createElement('option');
             option.value = category;
             option.textContent = category;
             categorySelect.append(option);
         });
+        categorySelect.value = categoryName || '';
         passwordLabel.textContent = includeChannelName
-            ? 'Enter admin password to add this channel:'
+            ? includeLink
+                ? 'Enter admin password to edit this channel:'
+                : 'Enter admin password to add this channel:'
             : 'Enter admin password to proceed:';
-        submitButton.textContent = includeChannelName ? 'Add channel' : 'Continue';
+        submitButton.textContent = includeLink
+            ? 'Save changes'
+            : includeChannelName ? 'Add channel' : 'Continue';
 
         resolveAdminAccess = resolve;
         adminPasswordDialog.showModal();
-        (includeChannelName ? channelInput : passwordInput).focus();
+        (includeLink ? linkInput : includeChannelName ? channelInput : passwordInput).focus();
     });
 }
 
@@ -729,11 +868,68 @@ async function addUrlToLibrary(controller) {
     }
 }
 
+async function editUrlInLibrary(controller) {
+    const targetUrl = controller.selectedUrl;
+    const link = getLinkByUrl(targetUrl);
+    if (!link) return;
+    if (link.status === 'default') {
+        window.alert('This is a permanent default row and cannot be edited.');
+        return;
+    }
+
+    let initialLink = controller.currentUrl;
+    try {
+        const parsed = new URL(initialLink);
+        if (!['http:', 'https:'].includes(parsed.protocol)) initialLink = targetUrl;
+    } catch {
+        initialLink = targetUrl;
+    }
+    const credentials = await promptForAdminAccess({
+        channelName: link.channel,
+        link: initialLink,
+        categoryName: link.category
+    });
+    if (!credentials) return;
+
+    try {
+        if (!await verifyAdminPassword(credentials.password)) return;
+        const editedLink = credentials.link.trim();
+        const parsedLink = new URL(editedLink);
+        if (!['http:', 'https:'].includes(parsedLink.protocol)) {
+            throw new Error('Enter a link that starts with http:// or https://.');
+        }
+        const duplicate = getLinkByUrl(editedLink);
+        if (duplicate && duplicate.id !== link.id) {
+            window.alert('This link is already in the shared list.');
+            return;
+        }
+        await authenticateWrite();
+        await updateDoc(doc(db, 'links', link.id), {
+            channel: credentials.channelName,
+            link: editedLink,
+            category: credentials.categoryName
+        });
+        linkRows = linkRows.map(item => item.id === link.id
+            ? {
+                ...item,
+                channel: credentials.channelName,
+                link: editedLink,
+                category: credentials.categoryName
+            }
+            : item
+        );
+        controller.inputUrl = editedLink;
+        refreshUrlLibrary();
+    } catch (error) {
+        showLinkOperationError(error);
+    }
+}
+
 async function deleteUrlFromLibrary(controller) {
     const credentials = await promptForAdminAccess();
     if (!credentials) return;
 
-    const url = controller.currentUrl;
+    const url = controller.selectedUrl || controller.currentUrl;
     if (!url) return;
 
     try {
@@ -745,7 +941,10 @@ async function deleteUrlFromLibrary(controller) {
             return;
         }
         await authenticateWrite();
-        await deleteDoc(doc(db, 'links', link.id));
+        await updateDoc(doc(db, 'links', link.id), {
+            status: 'archived',
+            archivedAt: serverTimestamp()
+        });
         linkRows = linkRows.filter(item => item.id !== link.id);
 
         for (let presetIndex = 0; presetIndex < window.DEFAULT_PRESETS.length; presetIndex++) {
@@ -760,13 +959,14 @@ async function deleteUrlFromLibrary(controller) {
         }
 
         controllers.forEach(current => {
-            if (current.currentUrl === url) {
+            if (current.selectedUrl === url) {
                 current.inputUrl = '';
                 current.unload();
-            }
-            if (current.selectedUrl === url) {
                 current.selectedUrl = '';
                 current.selectedChannel = '';
+            } else if (current.currentUrl === url) {
+                current.inputUrl = '';
+                current.unload();
             }
         });
         refreshUrlLibrary();

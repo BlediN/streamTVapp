@@ -1,5 +1,5 @@
 window.DEFAULT_LINKS = [
-    { channel: 'News24', link: 'https://balkanweb.com/tvplayer-2/?v=5' },
+    { channel: 'News24', link: 'https://tv.balkanweb.com/news24/livestream/playlist.m3u8' },
     { channel: 'Top Media', link: 'https://www.twitch.tv/topnewsal' },
     { channel: 'A2 News', link: 'https://a2news.com/live.php' },
     { channel: 'Syri TV', link: 'https://stream.syritv.al/live/syritv/playlist.m3u8' },
